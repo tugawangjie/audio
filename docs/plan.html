@@ -14,7 +14,7 @@
 <li>The Chrome offline regression passed offline reopen, playback and seeking, cached suffix ranges, version replacement, interrupted cleanup and downloads, duplicate playlist order, re-download, and cache eviction recovery.</li>
 <li>Safari on an iPhone 17 simulator loaded the catalog and started an imported AAC track from a tap. The player displayed a moving position and the track duration.</li>
 </ul>
-<p>Commit <code>d6fc79e</code> adds a synthetic AAC acceptance catalog. A local import completed with 500 songs and IDs 1 through 500.</p>
+<p>Commit <code>d6fc79e</code> adds a synthetic AAC acceptance catalog. A local import completed with 500 songs and IDs 1 through 500. The loopback HTTP API returned all 500 entries and served the expected AAC container bytes with 206 responses for the first, middle, and last sample tracks.</p>
 <p>Private deployment, authorized and unauthorized device access, physical iPhone lock-screen and Home Screen trials, and the 500-song Wi-Fi and cellular measurements are pending. This host already has a separate Tailscale Serve mapping. The physical iPhone reported offline during verification.</p>
 <h3>Next step when work resumes</h3>
 <p>Bring the target iPhone online and confirm the listener-only Tailscale access policy for a dedicated HTTPS port. Start the app with the 500-track acceptance catalog and verify that the authorized iPhone can open the app and stream audio over cellular and that an unauthorized device cannot reach the app or media routes.</p>
