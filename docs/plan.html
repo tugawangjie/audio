@@ -9,6 +9,7 @@
 <p>The design and acceptance criteria are on the remote in commit <code>7f9118f</code>. The backend, importer, streaming, and playlist API are on the remote in commit <code>db530eb</code>. The local HTTP suite passed version replacement, byte ranges, request validation, duplicate playlist occurrences, stale reorder handling, and SQLite write contention.</p>
 <p>The phone player, playlists, and offline downloads are on the remote in commit <code>f783188</code>.</p>
 <ul>
+<li>The HTTP suite verified that catalog metadata, playlist names, and ordered occurrences survived a server restart in commit <code>5cdda7a</code>.</li>
 <li>Chrome passed local media startup, album search, queue fallback, playlist edits during playback, both sides of the Previous threshold, and overflow checks at 360, 390, and 430 CSS pixels.</li>
 <li>The Chrome offline regression passed offline reopen, playback and seeking, cached suffix ranges, version replacement, interrupted cleanup and downloads, duplicate playlist order, re-download, and cache eviction recovery.</li>
 <li>Safari on an iPhone 17 simulator loaded the catalog and started an imported AAC track from a tap. The player displayed a moving position and the track duration.</li>
