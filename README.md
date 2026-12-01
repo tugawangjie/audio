@@ -53,6 +53,8 @@ Run the acceptance checks in the plan on the intended phone and browser.
 Record the device, OS, browser, network conditions, and whether the app and media were already loaded.
 Measure Wi-Fi and cellular separately.
 Use a 500-song catalog for the timing targets and compare playback with next-track warming enabled and disabled.
+Generate a synthetic catalog with FFmpeg and `node scripts/seed-acceptance.mjs /path/to/empty-directory`.
+Start the acceptance server with `AUDIO_DATA_DIR` pointing to that directory.
 Open the app with `?warm=0` to disable warming for the baseline.
 Check background advancement after both switching apps and locking the screen, including the boundary from a playlist back to Songs.
 For offline verification, close the app before enabling airplane mode with Wi-Fi off, then reopen it and test playback, seeking, and queue transitions.
