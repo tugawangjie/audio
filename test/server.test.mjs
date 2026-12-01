@@ -11,7 +11,6 @@ import { DatabaseSync } from 'node:sqlite';
 
 test('import, streaming and playlist contracts through HTTP', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'audio-test-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const probe = createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const { port } = probe.address();
@@ -26,11 +25,17 @@ test('import, streaming and playlist contracts through HTTP', async (t) => {
     execFileSync(process.execPath, ['server/import.mjs', fixture, '--title', 'Track', '--artist', 'Artist', ...options], { env });
   }
   await importBytes(original);
-  const server = spawn(process.execPath, ['server/index.mjs'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
-  const stopped = once(server, 'exit');
-  t.after(async () => {
+  let server;
+  let stopped;
+  async function stopServer() {
+    if (!server) return;
     server.kill();
     await stopped;
+    server = undefined;
+  }
+  t.after(async () => {
+    await stopServer();
+    await rm(dir, { recursive: true, force: true });
   });
 
   const get = (path, headers) => fetch(origin + path, { headers });
@@ -39,17 +44,18 @@ test('import, streaming and playlist contracts through HTTP', async (t) => {
     headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  let catalog;
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const response = await get('/v1/songs').catch(() => null);
-    if (response?.ok) {
-      catalog = await response.json();
-      break;
+  async function startServer() {
+    server = spawn(process.execPath, ['server/index.mjs'], { env, stdio: ['ignore', 'ignore', 'inherit'] });
+    stopped = once(server, 'exit');
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const response = await get('/v1/songs').catch(() => null);
+      if (response?.ok) return response.json();
+      await setTimeout(20);
     }
-    await setTimeout(20);
+    assert.fail('Server did not become ready.');
   }
 
-  const [song] = catalog ?? [];
+  const [song] = await startServer();
   assert.equal(song?.title, 'Track');
   const full = await get(song.audioUrl);
   assert.equal(full.status, 200);
@@ -117,6 +123,12 @@ test('import, streaming and playlist contracts through HTTP', async (t) => {
   } finally {
     writer.close();
   }
+  const savedPlaylist = await (await get(path)).json();
+  await stopServer();
+  assert.deepEqual(await startServer(), [updated]);
+  assert.deepEqual(await (await get(list)).json(), [{ id: playlist.id, name: 'Road' }]);
+  assert.deepEqual(await (await get(path)).json(), savedPlaylist);
+
   assert.equal((await write('DELETE', path, undefined, {})).status, 403);
   assert.ok((await write('DELETE', path)).ok);
   assert.equal((await get(path)).status, 404);
