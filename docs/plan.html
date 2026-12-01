@@ -1,0 +1,231 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Personal music player · System design plan</title><style>
+:root{--ink:#172f36;--muted:#496369;--line:#ccd6cf;--paper:#faf9f2;--green:#175f50}*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,sans-serif}main,nav{max-width:960px;margin:auto;padding:0 5%}header{background:var(--ink);color:var(--paper);padding:45px max(5%,calc((100vw - 866px)/2)) 38px}header small,.tag{font:700 .76rem/1.5 monospace;letter-spacing:.12em;text-transform:uppercase}header small{color:#bde7ae}h1,h2{font-family:Georgia,serif;font-weight:500;line-height:1.1}h1{font-size:clamp(2.7rem,7vw,5rem);margin:.2em 0}header p{margin:0;max-width:54ch;color:#d8e5df}nav{display:flex;flex-wrap:wrap;gap:4px 22px;padding-block:13px;border-bottom:1px solid var(--line)}a{color:var(--green);font-weight:650}section{margin:45px 0}h2{font-size:2.3rem;margin:.4em 0}h3{margin-bottom:.35em}p{margin:.45em 0 1em}.map{background:#e6ede2;padding:19px;border-radius:12px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px}.node{background:var(--paper);padding:14px;border:1px solid #aabdaf;border-radius:6px}.node span{display:block;color:var(--muted);font-size:.9rem}.link{text-align:center;font:600 .8rem monospace}.panel{padding:20px;border:1px solid var(--line);border-radius:10px;background:#fffefa}.panel label{display:block;font-weight:650}button,select{padding:10px 13px;border-radius:6px;font:inherit;border:1px solid #91a59d;background:var(--paper);color:var(--ink)}button{cursor:pointer}.buttons{display:flex;gap:8px;flex-wrap:wrap}input[type=range]{width:min(100%,360px);accent-color:var(--green)}output{display:block;padding:12px 0;font-weight:650;color:var(--green)}dt{font-weight:700}dd{margin:0 0 13px}li{margin:.45em 0}table{border-collapse:collapse;width:100%;margin:12px 0 24px;font-size:.94rem}th,td{text-align:left;padding:10px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{background:#e6ede2}code{font-size:.88em}article{padding-bottom:36px}article h2{border-top:1px solid var(--line);padding-top:25px;font-size:1.8rem}@media(max-width:600px){.map{grid-template-columns:1fr}.link{font-size:0}.link:after{content:"↕  HTTPS";font-size:.8rem}th,td{padding:7px}article table{table-layout:fixed}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}@media print{nav,.panel{display:none}section{margin:18px 0}tr,.node{break-inside:avoid}}
+</style></head><body><header><small>System design plan</small><h1>Personal music player</h1><p>A phone-browser app for one listener to search a personal catalog, build playlists, and play music.</p></header><nav aria-label="Contents"><a href="#architecture">Architecture</a><a href="#queue">Queue example</a><a href="#build">Build plan</a><a href="#spec">Full specification</a></nav><main>
+<section id="architecture"><h2>System architecture</h2><p>The proposed design uses a phone client and a single backend with catalog and playlist routes.</p><div class="map" aria-label="Phone and server communicate over HTTPS"><div class="node"><strong>Phone browser</strong><span>Touch interface · audio player · queue</span><span>Optional downloads on this device</span></div><div class="link">↔ HTTPS</div><div class="node"><strong>Backend</strong><span>Catalog and playlist API → SQLite</span><span>Audio route → server audio folder</span></div></div>
+<dl><dt>Phone player</dt><dd>Load the catalog once, filter locally, and snapshot the selected list. Touch and supported lock-screen actions share one controller. Resolve transitions from memory and warm the next source when conditions allow.</dd><dt>Private backend</dt><dd>Only the listener’s authorized device or identity reaches the HTTPS origin over the private network. The audio route maps a song ID to an imported private file and serves byte ranges.</dd><dt>Playlist database</dt><dd>SQLite stores ordered occurrences. Short WAL-mode transactions serialize writes, with a five-second busy timeout on every connection. Revisions detect stale reorder requests.</dd><dt>Offline storage</dt><dd>The optional service worker serves the app shell and ranges of completed audio downloads. IndexedDB retains download records and playlist snapshots. Verified downloads play from local storage on either network state.</dd></dl></section>
+<section id="queue"><h2>Try the queue rules</h2><p>This silent example starts on B in a two-track playlist. Set the playback position and tap Previous, or advance past C to enter the Songs catalog.</p><div class="panel"><label for="position">Playback position · <span id="time">0:00</span></label><input id="position" type="range" min="0" max="10" value="0"><output id="status" aria-live="polite">Playlist [B, C] · Current track B</output><div class="buttons"><button id="prev">Previous</button><button id="next">Next / track ended</button><button id="reset">Reset example</button></div></div></section>
+<section id="build"><h2>Build sequence</h2><ol><li><strong>Establish private access and import.</strong> Restrict the origin to the listener, enable database foreign keys, and verify metadata and ranged media delivery over cellular.</li><li><strong>Build phone playback.</strong> Load and search the catalog locally. Test queue snapshots, the three-second threshold, missing files, and lock-screen advancement on the target device before expanding the interface.</li><li><strong>Implement ordered playlists.</strong> Add touch reordering and transactional writes. Verify concurrent appends, stale reorder detection, and edits during playback.</li><li><strong>Measure the online MVP.</strong> Run separate Wi-Fi and cellular sessions. Compare transition gaps with and without next-track warming and record behavior during disconnection.</li><li><strong>Add offline listening.</strong> Implement installation support, complete downloads, cached range responses, and recovery from eviction. Run the airplane-mode acceptance tests.</li></ol></section>
+<section id="spec"><span class="tag">Design reference</span><h2>Full specification</h2><article>
+<p>A phone-browser music player for one listener. The developer imports audio files. The listener browses, plays, and organizes them into playlists.</p>
+<h2 id="architecture-and-access">Architecture and access</h2>
+<p>The phone runs a touch interface, one active audio element, an in-memory catalog, and a queue controller. A single backend serves the app, the playlist and song API, and audio. SQLite stores metadata and ordered playlist entries. A private audio directory holds the original media.</p>
+<p>Deploy the HTTPS origin inside a private Tailscale network. Allow only the listener’s authorized identity/device to reach the app port through an explicit access policy. Bind the backend to loopback behind the private HTTPS endpoint. Keep every route, including media, off public and LAN listeners. On cellular, the phone connects through the private network. For every mutating request, including DELETE, inspect <code>Sec-Fetch-Site</code>. If present, accept only <code>same-origin</code>. If absent, require <code>Origin</code> to exactly match the configured HTTPS origin (scheme, host, and port). Reject missing evidence, conflicting origins, and disallowed values with 403. For POST, PATCH, and PUT also require the parsed media type <code>application/json</code> (415 otherwise). Keep cross-origin writes disabled. Test access from both an authorized phone and an unauthorized device.</p>
+<h2 id="functional-requirements">Functional requirements</h2>
+<h3 id="music-catalog-and-search">Music catalog and search</h3>
+<p>The developer imports a file under an application-generated storage key and supplies title, artist, and optional album. On opening the online app, load the full catalog into memory before enabling queue playback. Use ascending immutable integer Song ID as catalog order. Filter the loaded list on each search edit using a case-insensitive substring match across title, artist, and album. Preserve catalog order and show the full list for an empty query. Search and queue transitions reuse the loaded data.</p>
+<h3 id="playback-and-queue">Playback and queue</h3>
+<ul>
+<li>Play with no queue starts the first song in Songs. An empty catalog leaves the player stopped. Play on a paused track resumes its position. The UI displays duration and current position and supports seeking.</li>
+<li>Selecting an entry snapshots the entire displayed catalog, search result, or playlist in its displayed order. Start at the selected index. Keep earlier entries available to Previous. Editing, reordering, or deleting the source playlist affects the next selection. The current snapshot, including an entry subsequently removed from the playlist, continues until replaced.</li>
+<li>Next and natural completion advance one entry. At the end of a playlist or search result, start the first song in Songs. Songs loops to its first entry.</li>
+<li>Previous restarts the first queue entry at any playback position. On a later entry, a position below 3 seconds selects the preceding entry. At or above 3 seconds, restart the current entry. Use the current media position after a seek.</li>
+<li>Offline, build queues from verified, locally downloaded songs only. Preserve their relative list order. At a queue boundary, loop through downloaded Songs in catalog order. When connectivity drops, let the current buffered track continue if possible and restrict subsequent selection and fallback to available downloads. With none available, stop and show the offline state.</li>
+<li>If audio is missing (404), fails to decode, or fails during transfer, display the affected track and stop automatic advancement. Offer Retry for the same entry and Next for a listener-initiated skip. This bounds failure even when every file is unavailable. A rejected play request keeps the selected entry and shows a tap-to-resume control.</li>
+</ul>
+<h3 id="phone-playback-and-lock-screen-controls">Phone playback and lock-screen controls</h3>
+<p>Start the first playback from a tap. Reuse the active audio element across tracks. Resolve the next source from memory in the ended handler and request playback immediately. This removes catalog lookup latency; fetching the media bytes can still take time. Handle the play promise and report interruptions. Validate background advancement on the actual phone/browser.</p>
+<p>Where navigator.mediaSession is available, publish the current title, artist, and album. Register supported actions individually for play, pause, nexttrack, previoustrack, and seekto. Route them through the same controller as touch controls, including the three-second threshold. Update playbackState and, where supported, setPositionState with valid duration, playback position, and rate after track changes, pauses, and seeks. Keep touch controls available for unsupported actions.</p>
+<p>Use normal buffering for the current track. Once it is playing with buffered headroom, use one detached, paused audio element with <code>preload="auto"</code> to warm the next source, including the playlist-to-catalog boundary. Assign the same versioned URL the active player will use and call <code>load()</code>. Skip network warming for verified downloads. Clear the warmer’s source and call <code>load()</code> when canceling. Cancel obsolete warming on queue replacement and suspend it during current-track stalls or when data saving is requested. Treat preload as best effort. Measure actual audio gaps with warming enabled and disabled on the target phone.</p>
+<h3 id="playlists">Playlists</h3>
+<p>Create, rename, delete, and play playlists. Append songs, remove individual occurrences, and reorder entries using touch controls. Preserve names, selections, and order after reopening the app or restarting the server. Deleting a playlist preserves its songs.</p>
+<h3 id="secondary-milestone--offline-listening">Secondary milestone — offline listening</h3>
+<p>Persist the last successfully fetched playlist list and each opened playlist’s ordered occurrence IDs, song IDs, name, and revision in IndexedDB. Replace a detail snapshot atomically after a successful fetch or confirmed edit. Reconcile renames and deletions when the list refreshes. On an offline cold start, read these snapshots and filter entries against verified downloads, preserving duplicates and order. Label playlists with no saved detail as unavailable offline. Offline playlist browsing and playback are read-only.</p>
+<p>Serve an installable web app with a manifest, icons, a start URL, and an HTTPS service worker. Cache the app shell for offline reopening. On explicit download, fetch the full audio with no Range header, require status 200 and await the entire body as a Blob. Require <code>blob.size &gt; 0</code>. When Content-Length is present, require a valid nonnegative integer equal to blob.size. Serve audio without content encoding so the lengths are comparable. Discard failed reads, mismatches, and empty bodies. Store the complete response in Cache Storage under its versioned audio URL, await the write, then commit the ready record (song ID, URL, metadata, byte length) in IndexedDB. Clean up orphaned cache bodies after interrupted commits. Reconcile the local index against cache contents on reopening and before playback. Mark missing media unavailable and offer re-download when online. Handle quota or interrupted writes without marking partial files ready.</p>
+<p>Request persistent storage through navigator.storage.persist() when supported and report whether it was granted. Installation and persistence can improve retention. The design assumes neither a fixed seven-day eviction deadline nor guaranteed retention. Test ordinary Safari and Home Screen launch separately.</p>
+<p>After each successful online catalog refresh, match each downloaded song by ID and compare its stored URL with the refreshed audioUrl. If the URLs differ, clear the old version’s ready status in IndexedDB before displaying the refreshed catalog. Remove its downloaded badge, exclude it from offline queues, and delete the exact old URL from Cache Storage. Keep that URL pending cleanup until deletion succeeds or the entry is already absent. Retry interrupted cleanup on reopening. Scope updates to the old URL so cleanup preserves a newly downloaded replacement. Before publishing any in-flight download as ready, recheck its URL against the latest known catalog version. The listener can download the replacement explicitly. A failed refresh supplies no evidence of a version change.</p>
+<p>Serve verified downloads cache-first online and offline, including seek requests. On a missing or mismatched cached body, clear its ready status. Use the network when online and report the track unavailable offline.</p>
+<p>For online and cached audio, serve full requests as 200. For a satisfiable single byte range, normalize start/end, open-ended, and suffix forms against the full byte length N. Return the requested bytes with 206, Content-Range, exact Content-Length, media Content-Type, and Accept-Ranges: bytes. For a valid but unsatisfiable range return 416 with Content-Range: bytes */N. For unsupported multi-range requests, ignore Range and return the full 200 response. The service worker reads the cached full Blob and slices it at [start, end + 1). Keep partial responses out of the full-file cache.</p>
+<p><strong>Acceptance test.</strong> Finish downloading a song. Close the app, enable airplane mode with Wi-Fi off, reopen it, find the track, seek, and play through its end. Confirm fallback selects only locally available songs. Remove a cached file and verify that the UI detects the missing download and offers recovery.</p>
+<h2 id="core-entities-and-write-rules">Core entities and write rules</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Entity</th>
+<th>Stored fields</th>
+<th>Rules</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Song</td>
+<td>id, title, artist, album (optional), storageKey, contentDigest</td>
+<td>Stable integer ID. List using ORDER BY id ASC. Only the importer assigns the unique file key.</td>
+</tr>
+<tr class="even">
+<td>Playlist</td>
+<td>id, name, revision</td>
+<td>Increment revision on changes to membership or ordering.</td>
+</tr>
+<tr class="odd">
+<td>PlaylistTrack</td>
+<td>id, playlistID, songID, position</td>
+<td>One row per occurrence, including duplicates. Unique (playlistID, position). Read by ascending position.</td>
+</tr>
+</tbody>
+</table>
+<p>During database initialization, set <code>PRAGMA busy_timeout = 5000;</code> before requesting <code>PRAGMA journal_mode = WAL;</code> and verify the returned mode is <code>wal</code>. WAL persists for the database. On every connection, before transactions, set <code>PRAGMA busy_timeout = 5000;</code> and <code>PRAGMA foreign_keys = ON;</code> and verify WAL mode. Keep write transactions short. If contention still yields SQLITE_BUSY, roll back any open transaction and return 503 with a retry indication. Avoid automatically replaying an append after an ambiguous network failure. Both PlaylistTrack foreign keys use ON DELETE CASCADE. Deleting a Song row removes its entries; removing a file from disk alone leaves the row and triggers the missing-media behavior.</p>
+<p>Serialize playlist entry mutations with BEGIN IMMEDIATE. Append at one greater than the current maximum position (zero for an empty playlist). Deletion may leave gaps; order depends only on relative position. Reordering validates the playlist revision and exact membership, stages the entries in a disjoint temporary position range, then assigns contiguous zero-based positions. Commit the revision and entry updates together, or roll back the entire change. On a stale revision, return 409 and reload the playlist.</p>
+<h2 id="api-and-system-interface">API and system interface</h2>
+<p>Derive the public audio URL as <code>/v1/songs/{songID}/audio?v={contentDigest}</code> from the imported audio bytes. Store the digest with the song. On media replacement, publish a new digest and URL. Reject an obsolete version with 404 and never serve different bytes under an immutable URL. Successful versioned 200 and 206 responses carry <code>Cache-Control: private, max-age=31536000, immutable</code> and a strong ETag derived from the digest. Require a version for immutable caching. Preload reuse depends on the browser and requested byte ranges. Measure transferred bytes on cellular.</p>
+<p>Trim playlist names on create and rename. Reject an empty result with 400. On append, return 404 if the playlist or song is missing, including a foreign-key failure caused by a missing referenced row. Roll back the failed mutation.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Endpoint</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>GET /v1/songs</td>
+<td>Return the catalog in ID order with title, artist, album, and a derived audioUrl. The phone searches this response locally.</td>
+</tr>
+<tr class="even">
+<td>GET /v1/songs/{songID}</td>
+<td>Return one song’s public metadata.</td>
+</tr>
+<tr class="odd">
+<td>GET /v1/songs/{songID}/audio</td>
+<td>Serve same-origin audio by validated song ID with range support. Look up the private storage key, resolve its canonical path, require a regular file inside the configured audio directory, and return 404 for unavailable media. Expose neither filesystem paths nor a public static audio directory.</td>
+</tr>
+<tr class="even">
+<td>GET /v1/playlists</td>
+<td>List IDs and names.</td>
+</tr>
+<tr class="odd">
+<td>POST /v1/playlists</td>
+<td>Create with a name.</td>
+</tr>
+<tr class="even">
+<td>GET /v1/playlists/{playlistID}</td>
+<td>Return name, revision, and entries with occurrence IDs and song metadata in playback order.</td>
+</tr>
+<tr class="odd">
+<td>PATCH /v1/playlists/{playlistID}</td>
+<td>Rename the playlist.</td>
+</tr>
+<tr class="even">
+<td>DELETE /v1/playlists/{playlistID}</td>
+<td>Delete the playlist and its entries.</td>
+</tr>
+<tr class="odd">
+<td>POST /v1/playlists/{playlistID}/tracks</td>
+<td>Append one occurrence using songID.</td>
+</tr>
+<tr class="even">
+<td>DELETE /v1/playlists/{playlistID}/tracks/{playlistTrackID}</td>
+<td>Remove the occurrence belonging to this playlist.</td>
+</tr>
+<tr class="odd">
+<td>PUT /v1/playlists/{playlistID}/tracks/order</td>
+<td>Send revision and the full ordered list of playlistTrackIDs. Reject duplicate, missing, or foreign occurrence IDs. Return the committed revision.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="non-functional-requirements-and-verification">Non-functional requirements and verification</h2>
+<p>Proposed targets for a 500-song catalog. Run timing tests separately on stable Wi-Fi and cellular through the private connection. Record phone, OS, browser, signal/network conditions, and warm versus cold state. Measure cold startup separately, including connection setup, catalog loading, and first playable audio. Report failures and adjust targets only after reviewing results.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Area</th>
+<th>Target or check</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Search</td>
+<td>After catalog load, show results within 300 ms of the last keystroke in at least 19 of 20 searches per network. Rapid typing always displays the latest query.</td>
+</tr>
+<tr class="even">
+<td>Playback controls</td>
+<td>Pause within 250 ms and resume after seeking within 1 second, each in at least 19 of 20 attempts per network.</td>
+</tr>
+<tr class="odd">
+<td>Startup</td>
+<td>From tapping a ready song, audible playback begins within 2 seconds in at least 19 of 20 attempts per network. Report cold-open timing alongside this measure.</td>
+</tr>
+<tr class="even">
+<td>Continuity</td>
+<td>For a 30-minute listening session on each stable network, target zero mid-track stalls and audible transitions within 2 seconds. Record stalls and gaps. Separately disconnect during playback and verify controlled offline fallback or a visible stop.</td>
+</tr>
+<tr class="odd">
+<td>Background</td>
+<td>On target iOS Safari, switch apps and lock the screen separately. In 3 of 3 trials per condition, playback advances without reopening the app, including the last playlist entry to first Songs entry. If blocked, document the observed device limitation.</td>
+</tr>
+<tr class="even">
+<td>System controls</td>
+<td>Verify metadata, play/pause, Next, both sides of the Previous threshold, first-entry restart, and seeking from available system controls. Record unsupported actions.</td>
+</tr>
+<tr class="odd">
+<td>Persistence and writes</td>
+<td>After 3 reopen cycles and 1 server restart, compare catalog metadata, playlist names, membership, and order. Test rapid appends, duplicate song occurrences, stale reorder, cascade deletion, and mutation during playback.</td>
+</tr>
+<tr class="even">
+<td>Phone layout</td>
+<td>At 360, 390, and 430 CSS pixels, search, play, seek, append, remove, and reorder by touch without clipping or horizontal scrolling. Confirm on the target phone.</td>
+</tr>
+<tr class="odd">
+<td>Offline milestone</td>
+<td>Pass the airplane-mode test on 3 of 3 downloads. Each starts within 2 seconds of Play. Check full, prefix, suffix, open-ended, and unsatisfiable requests against known file bytes. Test interrupted download, quota denial, cache loss, and empty offline catalog.</td>
+</tr>
+<tr class="even">
+<td>Deployment and media failures</td>
+<td>Confirm approved private access over cellular, unauthorized access denial, confinement of imported media to the audio folder, missing-file and decode error handling, and a bounded stop with an entirely unavailable catalog.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="regression-checks-for-these-contracts">Regression checks for these contracts</h3>
+<ul>
+<li>Hold one write transaction briefly and issue a second append. Release the first within five seconds and verify both entries commit with distinct positions. Hold the lock past the timeout and verify a controlled 503 with no partial entry.</li>
+<li>Download version A, replace the server audio with version B under the same song ID, then refresh the catalog online. Verify A’s cache entry is gone, the badge is cleared, and the song drops out of offline queues. Download B, refresh again, then reopen offline and verify B retains its badge and plays. Repeat with cleanup interrupted after clearing A’s ready status and verify reopening removes A while preserving B.</li>
+<li>Inspect versioned 200 and 206 headers. Compare bytes transferred with warming on and off. Replace the audio and verify the new URL plays the new bytes.</li>
+<li>Open a playlist containing duplicate downloaded tracks and an undownloaded track. Reopen offline and verify the saved order and duplicates. Reconnect and confirm playing or seeking verified media sends no audio request to the server.</li>
+<li>Interrupt a download after headers, then try an empty body and a mismatched Content-Length. Verify none appears ready. A fully received nonempty body without Content-Length can pass.</li>
+<li>Exercise the Fetch Metadata and Origin branches, including conflicting values, absent headers, and DELETE. Check 415 for a same-origin write with the wrong media type, 400 for a blank playlist name, and 404 for an unknown song on append.</li>
+</ul>
+<h2 id="implementation-references">Implementation references</h2>
+<ul>
+<li><p><a href="https://www.sqlite.org/pragma.html">SQLite pragma reference</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control">HTTP cache directives</a>, and <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF prevention</a></p></li>
+<li><p><a href="https://webkit.org/blog/14403/updates-to-storage-policy/">WebKit storage policy</a></p></li>
+<li><p><a href="https://developer.mozilla.org/en-US/docs/Web/API/MediaSession/setActionHandler">Media Session actions</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay">browser autoplay guidance</a></p></li>
+<li><p><a href="https://developer.chrome.com/docs/workbox/serving-cached-audio-and-video">Serving cached audio with byte ranges</a></p></li>
+<li><p><a href="https://www.sqlite.org/foreignkeys.html">SQLite foreign keys</a></p></li>
+<li><p><a href="https://tailscale.com/docs/features/access-control/acls">Tailscale access policies</a> and <a href="https://community.owasp.org/attacks/Path_Traversal">OWASP file path guidance</a></p></li>
+</ul>
+</article></section></main><script>
+const playlist = ['B','C'];
+const songs = ['A','B','C'];
+let queue = playlist;
+let index = 0;
+const position = document.querySelector('#position');
+function render(message = '') {
+  document.querySelector('#time').textContent = '0:' + position.value.padStart(2, '0');
+  document.querySelector('#status').textContent = (queue === songs ? 'Songs' : 'Playlist') + ' [' + queue.join(', ') + '] · Current track ' + queue[index] + (message ? ' · ' + message : '');
+}
+function startTrack(message) {
+  position.value = '0';
+  render(message);
+}
+position.oninput = () => render();
+document.querySelector('#prev').onclick = () => {
+  if (index > 0 && Number(position.value) < 3) {
+    index--;
+    startTrack('Previous entry');
+  } else {
+    startTrack('Restarted');
+  }
+};
+document.querySelector('#next').onclick = () => {
+  index++;
+  if (index === queue.length) {
+    queue = songs;
+    index = 0;
+  }
+  startTrack('Advanced');
+};
+document.querySelector('#reset').onclick = () => {
+  queue = playlist;
+  index = 0;
+  startTrack('Example reset');
+};
+</script></body></html>
